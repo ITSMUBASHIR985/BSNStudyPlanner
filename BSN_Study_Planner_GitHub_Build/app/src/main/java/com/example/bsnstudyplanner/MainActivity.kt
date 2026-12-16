@@ -55,7 +55,7 @@ fun PlannerApp() {
         mutableStateOf(subjects.indices.map { prefs.getInt("subject_$it", subjects[it].initial) })
     }
     var page by remember { mutableStateOf("Home") }
-    var checked by remember { mutableStateOf((0 until 8).map { prefs.getBoolean("task_$it", false) }.toSet()) }
+    var checked by remember { mutableStateOf((0 until 8).filter { prefs.getBoolean("task_$it", false) }.toSet()) }
     var note by remember { mutableStateOf(prefs.getString("notes", "") ?: "") }
 
     MaterialTheme(colorScheme = darkColorScheme(
@@ -128,11 +128,6 @@ fun HomePage(subjects: List<Subject>, counts: List<Int>, completedTasks: Int) {
     val days = ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.of(2027, 1, 28)).coerceAtLeast(0)
     LazyColumn(contentPadding = PaddingValues(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Header("Study Command Center", "Your personal exam preparation hub") }
-        item {
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PanelCard(Modifier.weight(1f)) {}
-            }
-        }
         item {
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard("Days to target", "$days", "28 Jan 2027 • tentative", Modifier.weight(1f))
