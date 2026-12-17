@@ -21,6 +21,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 private val Navy = Color(0xFF0B1220)
 private val Panel = Color(0xFF172337)
@@ -66,7 +75,7 @@ fun PlannerApp() {
             containerColor = Navy,
             bottomBar = {
                 NavigationBar(containerColor = Panel, contentColor = White) {
-                    listOf("Home", "Subjects", "Schedule", "Revision").forEach { item ->
+                    listOf("Home", "Subjects", "Schedule", "Revision", "AI Quiz").forEach { item ->
                         NavigationBarItem(
                             selected = page == item,
                             onClick = { page = item },
@@ -75,6 +84,7 @@ fun PlannerApp() {
                                     "Home" -> Icons.Default.Home
                                     "Subjects" -> Icons.Default.MenuBook
                                     "Schedule" -> Icons.Default.CalendarMonth
+                                    "AI Quiz" -> Icons.Default.Quiz
                                     else -> Icons.Default.Replay
                                 }, contentDescription = item)
                             },
@@ -90,7 +100,11 @@ fun PlannerApp() {
                     "Subjects" -> SubjectsPage(subjects, counts) { i, value ->
                         counts = counts.toMutableList().also { it[i] = value }
                         prefs.edit().putInt("subject_$i", value).apply()
+                        val widgetManager = android.appwidget.AppWidgetManager.getInstance(context)
+                        val widgetIds = widgetManager.getAppWidgetIds(android.content.ComponentName(context, StudyProgressWidget::class.java))
+                        StudyProgressWidget().onUpdate(context, widgetManager, widgetIds)
                     }
+                    "AI Quiz" -> AiQuizPage()
                     "Schedule" -> SchedulePage(checked) { i, value ->
                         checked = if(value) checked + i else checked - i
                         prefs.edit().putBoolean("task_$i", value).apply()
@@ -233,6 +247,82 @@ fun RevisionPage(note: String, onNote: (String) -> Unit) {
                 minLines = 5
             )
             Text("Notes are saved on this device.", color = Muted, fontSize = 10.sp)
+        }
+    }
+}
+
+
+@Composable
+fun AiQuizPage() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val subjects = listOf("Medical-Surgical Nursing-II", "Pathophysiology-II", "Health Assessment-II", "Applied Psychology", "Professional Ethics", "Pharmacology-II")
+    var endpoint by remember { mutableStateOf(context.getSharedPreferences("bsn_planner", 0).getString("ai_endpoint", "") ?: "") }
+    var subject by remember { mutableStateOf(subjects.first()) }
+    var count by remember { mutableStateOf("10") }
+    var difficulty by remember { mutableStateOf("Mixed") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var questions by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var index by remember { mutableIntStateOf(0) }
+    var score by remember { mutableIntStateOf(0) }
+    var selected by remember { mutableIntStateOf(-1) }
+
+    Header("AI Quiz Generator", "Online AI practice • PPT/PDF + medical knowledge")
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (questions.isEmpty()) {
+            OutlinedTextField(value = endpoint, onValueChange = { endpoint = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Secure HTTPS backend URL") }, placeholder = { Text("https://your-server/mcqs") }, singleLine = true)
+            Text("AI requires internet. Keep provider API keys on your secure backend, never inside the APK.", color = Muted, fontSize = 11.sp)
+            Text("Subject", color = White)
+            subjects.forEach { item ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = subject == item, onClick = { subject = item })
+                    Text(item, color = White, fontSize = 12.sp)
+                }
+            }
+            OutlinedTextField(value = count, onValueChange = { count = it.filter(Char::isDigit).take(3) }, label = { Text("Number of MCQs (1–100)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            OutlinedTextField(value = difficulty, onValueChange = { difficulty = it }, label = { Text("Difficulty (Easy / Medium / Hard / Mixed)") }, singleLine = true)
+            Button(enabled = !loading && endpoint.startsWith("https://") && (count.toIntOrNull() ?: 0) in 1..100, onClick = {
+                context.getSharedPreferences("bsn_planner", 0).edit().putString("ai_endpoint", endpoint).apply()
+                loading = true; error = ""
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            val connection = URL(endpoint).openConnection() as HttpURLConnection
+                            connection.requestMethod = "POST"; connection.connectTimeout = 15000; connection.readTimeout = 30000; connection.doOutput = true
+                            connection.setRequestProperty("Content-Type", "application/json")
+                            val payload = JSONObject().put("subject", subject).put("count", count.toInt()).put("difficulty", difficulty).put("sourceMode", "uploaded_files_plus_medical_knowledge")
+                            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                            val body = (if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream).bufferedReader().use { it.readText() }
+                            if (connection.responseCode !in 200..299) error("Backend HTTP ${connection.responseCode}: $body")
+                            JSONObject(body).getJSONArray("questions").let { array -> (0 until array.length()).map { array.getJSONObject(it) } }
+                        }
+                        questions = result; index = 0; score = 0; selected = -1
+                        if (result.isEmpty()) error = "Backend returned no questions."
+                    } catch (e: Exception) { error = e.message ?: "Could not generate questions." }
+                    loading = false
+                }
+            }) { Text(if (loading) "Generating…" else "Generate MCQs") }
+            if (error.isNotBlank()) Text(error, color = Color(0xFFFF9298), fontSize = 12.sp)
+        } else if (index < questions.size) {
+            val q = questions[index]
+            val options = q.optJSONArray("options")
+            Text("Question ${index + 1} / ${questions.size}     Score: $score", color = Blue, fontWeight = FontWeight.Bold)
+            PanelCard { Text(q.optString("question"), color = White, fontWeight = FontWeight.SemiBold) }
+            if (options != null) for (i in 0 until options.length()) {
+                val correct = q.optInt("answerIndex", -1)
+                val color = when { selected == -1 -> Panel; i == correct -> Color(0xFF176B45); i == selected -> Color(0xFF9B3038); else -> Panel }
+                Button(onClick = { if (selected == -1) { selected = i; if (i == correct) score++ } }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = color)) { Text(options.optString(i), color = White) }
+            }
+            if (selected != -1) {
+                val correct = q.optInt("answerIndex", -1)
+                Text(if (selected == correct) "Correct!" else "Incorrect — correct answer: ${options?.optString(correct)}", color = if (selected == correct) Color(0xFF73E0A5) else Color(0xFFFF9298), fontWeight = FontWeight.Bold)
+                Text(q.optString("explanation", "No explanation supplied."), color = Muted, fontSize = 13.sp)
+                Button(onClick = { index++; selected = -1 }) { Text(if (index == questions.lastIndex) "Finish" else "Next question") }
+            }
+        } else {
+            PanelCard { Text("Quiz complete", color = White, fontWeight = FontWeight.Bold); Text("Score: $score / ${questions.size}", color = Blue, fontSize = 22.sp) }
+            Button(onClick = { questions = emptyList(); index = 0; selected = -1 }) { Text("New quiz") }
         }
     }
 }

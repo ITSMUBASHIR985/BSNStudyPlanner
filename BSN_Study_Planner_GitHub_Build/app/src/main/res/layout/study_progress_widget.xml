@@ -1,0 +1,7 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="14dp" android:background="#172337">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="BSN COMPANION" android:textColor="#69A7FF" android:textStyle="bold" android:textSize="12sp" />
+    <TextView android:id="@+id/widget_count" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="9 chapters completed" android:textColor="#F4F7FC" android:textSize="18sp" android:textStyle="bold" android:layout_marginTop="8dp" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Tap to open your study planner" android:textColor="#AAB8CC" android:textSize="11sp" android:layout_marginTop="5dp" />
+</LinearLayout>
